@@ -1,6 +1,5 @@
 Aurion_emu
 
-![look at my devs bro](@ezanism.gif)
 
 pro emu yes or no
 
