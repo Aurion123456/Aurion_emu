@@ -1,7 +1,0 @@
-build/
-dump_out/
-tools/rblx_dumper/out/
-tools/rblx_dumper/driver/wdk/
-
-__pycache__/
-*.pyc
