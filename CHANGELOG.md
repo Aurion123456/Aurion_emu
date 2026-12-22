@@ -138,8 +138,10 @@ Changed
   `GetSystemTimePreciseAsFileTime`, `GetSystemTime`, and `GetLocalTime` share
   jump-clamped virtual timelines. `GetThreadTimes` refuses hidden thread
   handles.
-- **DXGI vtable clone**: factory vtable cloning widened to 64 slots so modern
-  `IDXGIFactory1..7` methods never read past the hook copy.
+- **DXGI vtable clone**: clones copy only the probed interface slot count
+  (adapter 10-19, factory 12-32), install hooks on the real slots (adapters
+  8/10/11/18, factory 7/12/26/29), and dispatch original methods through each
+  object's own table.
 - **README**: added the Automated Updates section, local pipeline behavior,
   `CREDOXY_API_KEY` secret requirement, and contributor credits.
 
@@ -150,6 +152,16 @@ Fixed
   `thread_local` state from the hook logging path to prevent startup freezes.
 - **DR arming mutual suspension**: the two data-breakpoint arming loops now skip
   each other and themselves instead of suspending one another.
+- **Service and memory guards**: VEH service handlers validate pointer and stack
+  ranges before use and run under SEH; `zstd` decoding caps output at 512 MiB
+  and rejects four-stream literals below the zstd precondition; hidden-region
+  registration covers the full PE image span.
+- **Lifecycle**: initialization runs on a worker thread outside the loader lock;
+  module trust, violation, DR arming, and diagnostic workers stop on a signal
+  and are joined on detach; the BCrypt hash provider closes on teardown.
+- **HWID profiles**: GPU palette selection is deterministic per seed and adapter
+  index, LUID-enumerated adapters derive a distinct profile index from the LUID,
+  and `GetIfTable2` clamps rows to the readable extent of the returned table.
 
 Known Limitations
 

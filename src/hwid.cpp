@@ -134,6 +134,31 @@ bool readable_bytes(const void* ptr, size_t bytes) {
     return true;
 }
 
+size_t readable_extent(const void* ptr, size_t cap) {
+    if (!ptr || cap == 0) return 0;
+    uintptr_t at = reinterpret_cast<uintptr_t>(ptr);
+    const uintptr_t end = at + cap;
+    if (end < at) return 0;
+    size_t total = 0;
+    while (at < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) != sizeof(mbi)) break;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) break;
+        const DWORD prot = mbi.Protect & 0xFF;
+        if (prot != PAGE_READONLY && prot != PAGE_READWRITE && prot != PAGE_WRITECOPY && prot != PAGE_EXECUTE_READ &&
+            prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY) {
+            break;
+        }
+        const uintptr_t region_base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+        const uintptr_t region_end = region_base + mbi.RegionSize;
+        if (region_end < region_base || at < region_base || at >= region_end) break;
+        const uintptr_t step = std::min(end, region_end);
+        total += static_cast<size_t>(step - at);
+        at = step;
+    }
+    return total;
+}
+
 struct AdapterRecord {
     void* obj;
     void** orig;
@@ -641,7 +666,15 @@ ULONG WINAPI hook_if_table2(PMIB_IF_TABLE2* out) {
     ULONG st = fn ? fn(out) : static_cast<ULONG>(ERROR_INVALID_FUNCTION);
     if (st == NO_ERROR && config::rand_hwid() && out && *out) {
         PMIB_IF_TABLE2 tbl = *out;
+        const size_t header = offsetof(MIB_IF_TABLE2, Table);
+        const size_t avail = readable_extent(tbl, header + 4096u * sizeof(MIB_IF_ROW2));
         uint32_t count = std::min<uint32_t>(tbl->NumEntries, 4096);
+        if (avail < header) {
+            count = 0;
+        } else {
+            const size_t max_count = (avail - header) / sizeof(MIB_IF_ROW2);
+            if (count > max_count) count = static_cast<uint32_t>(max_count);
+        }
         for (uint32_t i = 0; i < count; ++i) spoof_mib_if_row2(&tbl->Table[i]);
     }
     return st;
@@ -1010,26 +1043,12 @@ void zero_a(char* p, size_t count) {
     if (p) std::memset(p, 0, count);
 }
 
-struct GpuChoiceEntry {
-    uint64_t key;
-    uint32_t palette;
-};
-
 uint32_t gpu_choice(uint32_t idx) {
-    static std::mutex mu;
-    static GpuChoiceEntry entries[64]{};
-    static size_t next_slot = 0;
-    static uint32_t palette_cursor = 0;
-    const uint64_t key = (static_cast<uint64_t>(state::seed()) << 32) | idx;
-    std::lock_guard<std::mutex> lock(mu);
-    for (const auto& e : entries) {
-        if (e.key == key) return e.palette;
-    }
-    const uint32_t palette = palette_cursor % static_cast<uint32_t>(kGpuCount);
-    ++palette_cursor;
-    entries[next_slot] = {key, palette};
-    next_slot = (next_slot + 1) % (sizeof(entries) / sizeof(entries[0]));
-    return palette;
+    // Deterministic per-profile mapping: consecutive adapter indices always
+    // land on different profiles for a given seed, repeated calls stay stable
+    // without shared state, and no fixed-size ring can evict live entries.
+    const uint32_t count = static_cast<uint32_t>(kGpuCount);
+    return (idx + (state::seed() % count)) % count;
 }
 
 void build_adapter_strings_w(uint32_t idx, wchar_t* dev_str, size_t str_cap, wchar_t* dev_id, size_t id_cap,
@@ -1551,7 +1570,9 @@ HRESULT STDMETHODCALLTYPE dxgi_enum_adapter_by_luid(void* self, LUID luid, const
     if (!orig) return static_cast<HRESULT>(0x80004003L);
     auto fn = reinterpret_cast<EnumAdapterByLuidFn>(orig[26]);
     HRESULT hr = fn ? fn(self, luid, riid, pp_adapter) : static_cast<HRESULT>(0x80004003L);
-    if (SUCCEEDED(hr) && pp_adapter && *pp_adapter) patch_adapter_vtable(*pp_adapter, 0);
+    if (SUCCEEDED(hr) && pp_adapter && *pp_adapter) {
+        patch_adapter_vtable(*pp_adapter, dc_profile_index(luid, 0));
+    }
     return hr;
 }
 
