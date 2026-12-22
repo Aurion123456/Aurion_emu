@@ -1,0 +1,2 @@
+101 RCDATA "../assets/payload.zst"
+#include "version.rc"
