@@ -420,7 +420,7 @@ struct BlockContext {
 };
 
 bool decode_compressed_block(const uint8_t* src, size_t src_len, std::vector<uint8_t>& out, size_t max_window,
-                             size_t output_cap, BlockContext& ctx) {
+                             size_t output_cap, BlockContext& ctx, size_t frame_start) {
     if (src_len == 0) return false;
     auto can_grow = [&](size_t extra) {
         return extra <= output_cap && out.size() <= output_cap - extra;
@@ -635,7 +635,7 @@ bool decode_compressed_block(const uint8_t* src, size_t src_len, std::vector<uin
             out.insert(out.end(), literals.data() + lit_pos, literals.data() + lit_pos + lit_len);
             lit_pos += lit_len;
         }
-        if (offset == 0 || offset > out.size() || offset > max_window) return false;
+        if (offset == 0 || offset > out.size() - frame_start || offset > max_window) return false;
         if (!can_grow(match_len)) return false;
         size_t m_src = out.size() - offset;
         if (offset >= match_len) {
@@ -774,7 +774,7 @@ bool decompress_impl(const uint8_t* src, size_t src_len, std::vector<uint8_t>& o
             } else if (btype == 2) {
                 if (pos + bsize > src_len) return false;
                 if (!decode_compressed_block(src + pos, bsize, out, static_cast<size_t>(window_size), output_cap,
-                                             ctx)) {
+                                             ctx, frame_start)) {
                     return false;
                 }
                 pos += bsize;

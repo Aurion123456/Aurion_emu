@@ -10,6 +10,7 @@
 #include <cstring>
 #include <cwchar>
 #include <cwctype>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,7 @@ constexpr uint32_t DEFAULT_BITS =
 std::atomic<uint32_t> g_bits{DEFAULT_BITS};
 std::atomic<bool> g_has_seed{false};
 std::atomic<uint32_t> g_hwid_seed{0};
+std::mutex g_seed_mu;
 std::atomic<bool> g_ini_loaded{false};
 std::atomic<bool> g_observe{false};
 wchar_t g_module_dll[1024] = L"module.dll";
@@ -198,18 +200,18 @@ void set_module_pins_w(ConfigValues& out, const wchar_t* val, size_t len) {
     out.module_sha256[len] = L'\0';
 }
 
-void apply_seed_w(ConfigValues& out, const wchar_t* val, size_t len) {
+bool apply_seed_w(ConfigValues& out, const wchar_t* val, size_t len) {
     trim_wide(val, len);
     if (len == 0 || w_ieq(val, len, L"auto") || w_ieq(val, len, L"random")) {
         out.has_hwid_seed = false;
         out.hwid_seed = 0;
-        return;
+        return true;
     }
     uint32_t parsed = 0;
-    if (parse_seed_str(val, len, parsed)) {
-        out.has_hwid_seed = true;
-        out.hwid_seed = parsed;
-    }
+    if (!parse_seed_str(val, len, parsed)) return false;
+    out.has_hwid_seed = true;
+    out.hwid_seed = parsed;
+    return true;
 }
 
 void apply_ini_kv(ConfigValues& out, const char* key, size_t klen, const char* val, size_t vlen) {
@@ -373,8 +375,8 @@ BOOL CALLBACK init_once_cb(PINIT_ONCE, PVOID, PVOID*) {
 
     std::memcpy(g_module_dll, v.module_dll, sizeof(g_module_dll));
     std::memcpy(g_module_pins, v.module_sha256, sizeof(g_module_pins));
-    g_has_seed.store(v.has_hwid_seed, std::memory_order_release);
     g_hwid_seed.store(v.hwid_seed, std::memory_order_release);
+    g_has_seed.store(v.has_hwid_seed, std::memory_order_release);
     g_ini_loaded.store(v.ini_loaded, std::memory_order_release);
     g_bits.store(v.bits, std::memory_order_release);
     return TRUE;
@@ -601,19 +603,36 @@ void flag_assign(uint32_t mask, bool value) {
     }
 }
 
-int seed_set(const char* profile) {
-    if (!profile || profile[0] == '\0') return -1;
-    wchar_t wbuf[256]{};
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, profile, -1, wbuf, 256);
-    if (wlen <= 1 || wlen > 256) return -1;
+bool parse_seed_profile(const char* profile, ConfigValues& out) {
+    out.has_hwid_seed = false;
+    out.hwid_seed = 0;
+    if (!profile || profile[0] == '\0') return false;
+    const size_t n = std::strlen(profile);
+    if (n > 255) return false;
 
+    wchar_t wbuf[256]{};
+    const int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, profile, static_cast<int>(n), wbuf, 255);
+    if (wlen <= 0) return false;
+    const wchar_t* text = wbuf;
+    size_t text_len = static_cast<size_t>(wlen);
+    trim_wide(text, text_len);
+    if (text_len == 0) return false;
+    return apply_seed_w(out, text, text_len);
+}
+
+int seed_set(const char* profile) {
     ConfigValues v{};
-    apply_seed_w(v, wbuf, static_cast<size_t>(wlen - 1));
-    g_has_seed.store(v.has_hwid_seed, std::memory_order_release);
-    g_hwid_seed.store(v.hwid_seed, std::memory_order_release);
+    if (!parse_seed_profile(profile, v)) return -1;
+
+    std::lock_guard<std::mutex> lock(g_seed_mu);
     if (v.has_hwid_seed) {
         state::set_seed(v.hwid_seed);
         hwid::store_profile_seed(v.hwid_seed);
+        g_hwid_seed.store(v.hwid_seed, std::memory_order_release);
+        g_has_seed.store(true, std::memory_order_release);
+    } else {
+        g_has_seed.store(false, std::memory_order_release);
+        g_hwid_seed.store(0, std::memory_order_release);
     }
     return 1;
 }

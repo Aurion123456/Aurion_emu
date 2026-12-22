@@ -50,6 +50,28 @@ void test_config() {
     CHECK(!config::parse_seed_str(L"   ", 3, s3));
     CHECK(!config::parse_seed_str(L"bad name!", 9, s3));
 
+    config::ConfigValues seed_cfg{};
+    CHECK(config::parse_seed_profile("0x1234ABCD", seed_cfg) && seed_cfg.has_hwid_seed &&
+          seed_cfg.hwid_seed == 0x1234ABCDu);
+    CHECK(config::parse_seed_profile("main-account", seed_cfg) && seed_cfg.has_hwid_seed && seed_cfg.hwid_seed != 0);
+    CHECK(config::parse_seed_profile("auto", seed_cfg) && !seed_cfg.has_hwid_seed);
+    CHECK(!config::parse_seed_profile("", seed_cfg));
+    CHECK(!config::parse_seed_profile("   ", seed_cfg));
+    CHECK(!config::parse_seed_profile("bad name!", seed_cfg));
+    const char invalid_utf8[] = {'\xFF', '\0'};
+    CHECK(!config::parse_seed_profile(invalid_utf8, seed_cfg));
+    char long_profile[41]{};
+    std::memset(long_profile, 'a', 40);
+    CHECK(!config::parse_seed_profile(long_profile, seed_cfg));
+    CHECK(config::seed_set(nullptr) == -1);
+    CHECK(config::seed_set("") == -1);
+    CHECK(config::seed_set("bad name!") == -1);
+    CHECK(config::seed_set(invalid_utf8) == -1);
+    CHECK(config::seed_set("   ") == -1);
+    CHECK(config::seed_set(long_profile) == -1);
+    CHECK(config::seed_set("auto") == 1);
+    CHECK(!config::has_hwid_seed());
+
     config::ConfigValues cfg{};
     config::init_defaults(cfg);
     const char ini[] = "# comment\n"
@@ -386,6 +408,44 @@ void test_probes() {
     CHECK(probes::wrapper_for("RegQueryValueExW") != 0);
     CHECK(probes::wrapper_for("NonExistent") == 0);
 
+    uint32_t stealth_mask = 0;
+    for (size_t i = 0; i < config::flag_count(); ++i) {
+        if (std::strcmp(config::flag_table()[i].name, "stealth") == 0) stealth_mask = config::flag_table()[i].mask;
+    }
+    CHECK(stealth_mask != 0);
+    const bool stealth_before = config::flag_get(stealth_mask);
+    config::flag_assign(stealth_mask, true);
+    using RegQueryWFn = LSTATUS(WINAPI*)(HKEY, LPCWSTR, LPCWSTR, LPDWORD, LPBYTE, LPDWORD);
+    using RegQueryAFn = LSTATUS(WINAPI*)(HKEY, LPCSTR, LPCSTR, LPDWORD, LPBYTE, LPDWORD);
+    auto rqw = reinterpret_cast<RegQueryWFn>(probes::wrapper_for("RegQueryValueExW"));
+    auto rqa = reinterpret_cast<RegQueryAFn>(probes::wrapper_for("RegQueryValueExA"));
+    DWORD kind = 0;
+    DWORD bytes = 0;
+    CHECK(rqw(nullptr, nullptr, L"MachineGuid", &kind, nullptr, &bytes) == ERROR_SUCCESS);
+    CHECK(kind == REG_SZ && bytes == 37 * sizeof(wchar_t));
+    wchar_t wguid[40]{};
+    DWORD wgot = sizeof(wguid);
+    kind = 0;
+    CHECK(rqw(nullptr, nullptr, L"MachineGuid", &kind, reinterpret_cast<LPBYTE>(wguid), &wgot) == ERROR_SUCCESS);
+    CHECK(kind == REG_SZ && wgot == 37 * sizeof(wchar_t) && std::wcslen(wguid) == 36 && wguid[8] == L'-' &&
+          wguid[13] == L'-' && wguid[18] == L'-' && wguid[23] == L'-');
+    wchar_t wsmall[8]{};
+    DWORD wcap = sizeof(wsmall);
+    kind = 0;
+    CHECK(rqw(nullptr, nullptr, L"MachineGuid", &kind, reinterpret_cast<LPBYTE>(wsmall), &wcap) ==
+          ERROR_MORE_DATA);
+    CHECK(kind == REG_SZ && wcap == 37 * sizeof(wchar_t));
+    char aguid[40]{};
+    bytes = 0;
+    kind = 0;
+    CHECK(rqa(nullptr, nullptr, "MachineGuid", &kind, nullptr, &bytes) == ERROR_SUCCESS);
+    CHECK(kind == REG_SZ && bytes == 37);
+    DWORD agot = sizeof(aguid);
+    kind = 0;
+    CHECK(rqa(nullptr, nullptr, "MachineGuid", &kind, reinterpret_cast<LPBYTE>(aguid), &agot) == ERROR_SUCCESS);
+    CHECK(kind == REG_SZ && agot == 37 && std::strlen(aguid) == 36 && aguid[8] == '-');
+    config::flag_assign(stealth_mask, stealth_before);
+
     CHECK(probes::smooth_timing_step(1000, 1016, 1000, 2000, 16) == 1016);
     CHECK(probes::smooth_timing_step(1016, 10000, 1016, 2000, 16) == 1032);
     CHECK(probes::smooth_timing_step(1000, 990, 1000, 2000, 16) == 1000);
@@ -658,6 +718,10 @@ void test_violation() {
 
     uintptr_t found = 0;
     CHECK(violation::from_heartbeat_job(b, found) && found == ctx);
+    CHECK(violation::parse_place_id(nullptr) == 0);
+    CHECK(violation::parse_place_id(L"RobloxPlayerBeta.exe -game -placeId=1818123") == 1818123u);
+    CHECK(violation::parse_place_id(L"RobloxPlayerBeta.exe placeId%3D987654321") == 987654321u);
+    CHECK(violation::parse_place_id(L"RobloxPlayerBeta.exe -placeId=999999999999999999999999") == 0);
 
     violation::Snapshot s{};
     CHECK(violation::refresh(b, s));

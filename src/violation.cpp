@@ -330,7 +330,7 @@ void read_ssid(uintptr_t base, char (&out)[37]) {
     read_guid_std_string(base + SSID_STRING_ALT, out);
 }
 
-uint64_t parse_place_id(const wchar_t* cmd) {
+uint64_t parse_place_id_impl(const wchar_t* cmd) {
     if (!cmd) return 0;
     const wchar_t* needles[] = {L"placeId", L"placeid", L"PlaceId"};
     for (const wchar_t* needle : needles) {
@@ -359,12 +359,18 @@ uint64_t parse_place_id(const wchar_t* cmd) {
             if (*p >= L'0' && *p <= L'9') {
                 uint64_t v = 0;
                 int digits = 0;
+                bool overflow = false;
                 while (p < end && *p >= L'0' && *p <= L'9') {
-                    v = v * 10 + static_cast<uint64_t>(*p - L'0');
+                    const uint64_t digit = static_cast<uint64_t>(*p - L'0');
+                    if (v > (UINT64_MAX - digit) / 10) {
+                        overflow = true;
+                    } else if (!overflow) {
+                        v = v * 10 + digit;
+                    }
                     ++p;
                     ++digits;
                 }
-                if (digits >= 5) return v;
+                if (digits >= 5) return overflow ? 0 : v;
                 continue;
             }
             ++p;
@@ -374,18 +380,19 @@ uint64_t parse_place_id(const wchar_t* cmd) {
 }
 
 bool plausible_script_context(uintptr_t ctx) {
+    if (!is_ptr(ctx)) return false;
     uint32_t mode = 0;
     if (!read_u32(ctx + STATE_MODE, mode)) return false;
     return mode <= 16;
 }
 
 bool scan_job_range(uint64_t begin, uint64_t end, uintptr_t& ctx_out) {
-    if (begin == 0 || end <= begin || (end - begin) > JOB_STRIDE * JOB_SCAN) return false;
+    if (!is_ptr(begin) || !is_ptr(end) || end <= begin || (end - begin) > JOB_STRIDE * JOB_SCAN) return false;
     for (uintptr_t at = static_cast<uintptr_t>(begin); at < static_cast<uintptr_t>(end); at += 8) {
         uint64_t job = 0;
-        if (!read_u64(at, job)) continue;
+        if (!read_u64(at, job) || !is_ptr(job)) continue;
         uint64_t ctx = 0;
-        if (read_u64(static_cast<uintptr_t>(job) + JOB_SCRIPT_CONTEXT, ctx) &&
+        if (read_u64(static_cast<uintptr_t>(job) + JOB_SCRIPT_CONTEXT, ctx) && is_ptr(ctx) &&
             plausible_script_context(static_cast<uintptr_t>(ctx))) {
             ctx_out = static_cast<uintptr_t>(ctx);
             return true;
@@ -431,12 +438,16 @@ DWORD WINAPI fixer_thread(LPVOID) {
 uint64_t cached_place_id() {
     uint64_t v = g_place_cache.load(std::memory_order_acquire);
     if (v != UINT64_MAX) return v;
-    v = parse_place_id(GetCommandLineW());
+    v = parse_place_id_impl(GetCommandLineW());
     g_place_cache.store(v, std::memory_order_release);
     return v;
 }
 
 } // namespace
+
+uint64_t parse_place_id(const wchar_t* cmd) {
+    return parse_place_id_impl(cmd);
+}
 
 bool refresh(uintptr_t base, Snapshot& out) {
     Snapshot next;
@@ -455,20 +466,24 @@ bool refresh(uintptr_t base, Snapshot& out) {
             for (size_t i = 1; i < contexts.size(); ++i) {
                 if (contexts[i].combined < contexts[best].combined) best = i;
             }
-            uint32_t best_mode = 0;
+            std::vector<uint32_t> modes(contexts.size(), 0);
             for (size_t i = 0; i < contexts.size(); ++i) {
                 LuauProbe& c = contexts[i];
-                const uint32_t mode = fix_state_mode(c.script_context);
+                modes[i] = fix_state_mode(c.script_context);
                 fix_slot(c.default_slot);
                 fix_slot(c.actor_slot);
                 c.combined = c.actor_ok ? (c.default_slot.bits & c.actor_slot.bits) : c.default_slot.bits;
-                if (i == best) best_mode = mode;
+            }
+            // Keep the originally suspicious context on ties, but switch when
+            // its repairs stuck and another context still carries low guard bits.
+            for (size_t i = 0; i < contexts.size(); ++i) {
+                if (contexts[i].combined < contexts[best].combined) best = i;
             }
             const LuauProbe& top = contexts[best];
             next.ctx_found = true;
             next.script_context = top.script_context;
             next.lua_ok = true;
-            next.state_mode = best_mode;
+            next.state_mode = modes[best];
             next.lua_flags[0] = top.default_slot.flags;
             next.lua_flags[1] = top.actor_ok ? top.actor_slot.flags : 0;
             next.default_vm_bits = top.default_slot.bits;
@@ -518,18 +533,20 @@ bool from_heartbeat_job(uintptr_t base, uintptr_t& ctx_out) {
 }
 
 bool from_arbiter(uintptr_t base, uintptr_t& ctx_out) {
+    if (!is_ptr(base)) return false;
     uint64_t arbiter = 0;
-    if (!read_u64(base + profile::RAW_TASKSCHEDULER, arbiter)) return false;
+    if (!read_u64(base + profile::RAW_TASKSCHEDULER, arbiter) || !is_ptr(arbiter)) return false;
     uint64_t native = 0;
-    if (!read_u64(static_cast<uintptr_t>(arbiter) + ARBITER_TO_DATAMODEL, native)) return false;
+    if (!read_u64(static_cast<uintptr_t>(arbiter) + ARBITER_TO_DATAMODEL, native) || !is_ptr(native)) return false;
     uintptr_t instance = static_cast<uintptr_t>(native) + ARBITER_TO_DATAMODEL;
     uint64_t children_root = 0;
     if (!read_u64(instance + CHILDREN, children_root) &&
         !read_u64(static_cast<uintptr_t>(native) + CHILDREN, children_root)) {
         return false;
     }
+    if (!is_ptr(children_root)) return false;
     uint64_t first_child = 0;
-    if (!read_u64(static_cast<uintptr_t>(children_root), first_child)) return false;
+    if (!read_u64(static_cast<uintptr_t>(children_root), first_child) || !is_ptr(first_child)) return false;
     uint64_t ctx = 0;
     if (!read_u64(static_cast<uintptr_t>(first_child) + SCRIPT_CONTEXT_FROM_CHILD, ctx)) return false;
     if (!plausible_script_context(static_cast<uintptr_t>(ctx))) return false;

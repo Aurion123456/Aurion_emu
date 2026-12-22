@@ -53,7 +53,7 @@ struct Api
     int (*flag_set)(const char* name, int value);
 
     uint32_t (*seed)(void);
-    // -1 when the profile string is empty or longer than 255 bytes.
+    // -1 when the profile string is empty, longer than 255 bytes, or not UTF-8.
     int (*seed_set)(const char* profile);
 
     // open: 1 show, 0 hide, -1 query. Returns 1 open, 0 closed, -2 when the

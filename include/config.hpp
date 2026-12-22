@@ -82,6 +82,7 @@ int seed_set(const char* profile);
 // Exposed for unit tests
 bool parse_bool_str(const wchar_t* buf, size_t len, bool& out);
 bool parse_seed_str(const wchar_t* buf, size_t len, uint32_t& out);
+bool parse_seed_profile(const char* profile, ConfigValues& out);
 void init_defaults(ConfigValues& out);
 void parse_ini_text(const char* data, size_t len, ConfigValues& out);
 std::vector<std::wstring> parse_module_list(const wchar_t* spec);

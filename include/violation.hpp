@@ -36,6 +36,7 @@ void stop();
 void snapshot(Snapshot& out);
 
 // Exposed for unit tests
+uint64_t parse_place_id(const wchar_t* cmd);
 bool refresh(uintptr_t base, Snapshot& out);
 bool from_heartbeat_job(uintptr_t base, uintptr_t& ctx_out);
 bool from_arbiter(uintptr_t base, uintptr_t& ctx_out);

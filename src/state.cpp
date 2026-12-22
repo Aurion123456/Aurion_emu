@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <mutex>
 
 namespace state {
 
@@ -34,6 +35,8 @@ struct HiddenRegion {
     std::atomic<size_t> size{0};
 };
 HiddenRegion g_hidden_regions[MAX_HIDDEN_REGIONS]{};
+// Writers publish size before base; readers only need acquire on base.
+std::mutex g_hidden_regions_mu;
 
 constexpr size_t MAX_HIDDEN_NAMES = 16;
 struct HiddenName {
@@ -41,6 +44,7 @@ struct HiddenName {
     wchar_t name[128]{};
 };
 HiddenName g_hidden_names[MAX_HIDDEN_NAMES]{};
+std::mutex g_hidden_names_mu;
 
 constexpr size_t MAX_HIDDEN_TIDS = 16;
 std::atomic<uint32_t> g_hidden_tids[MAX_HIDDEN_TIDS]{};
@@ -121,6 +125,7 @@ void hidden_module(uintptr_t& base, size_t& size) {
 
 void add_hidden_region(uintptr_t base, size_t size) {
     if (base == 0 || size == 0) return;
+    std::lock_guard<std::mutex> lock(g_hidden_regions_mu);
     for (auto& r : g_hidden_regions) {
         uintptr_t cur = r.base.load(std::memory_order_acquire);
         if (cur == base) {
@@ -128,15 +133,9 @@ void add_hidden_region(uintptr_t base, size_t size) {
             return;
         }
         if (cur == 0) {
-            uintptr_t expected = 0;
-            if (r.base.compare_exchange_strong(expected, base, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                r.size.store(size, std::memory_order_release);
-                return;
-            }
-            if (expected == base) {
-                r.size.store(size, std::memory_order_release);
-                return;
-            }
+            r.size.store(size, std::memory_order_relaxed);
+            r.base.store(base, std::memory_order_release);
+            return;
         }
     }
 }
@@ -190,9 +189,10 @@ bool is_hidden_base(uintptr_t base) {
 }
 
 void clear_hidden_regions() {
+    std::lock_guard<std::mutex> lock(g_hidden_regions_mu);
     for (auto& r : g_hidden_regions) {
-        r.size.store(0, std::memory_order_release);
         r.base.store(0, std::memory_order_release);
+        r.size.store(0, std::memory_order_release);
     }
 }
 
@@ -286,18 +286,17 @@ void add_hidden_name(const wchar_t* path_or_name) {
     size_t blen = 0;
     const wchar_t* base = base_part_w(path_or_name, blen);
     if (!base || blen == 0 || blen >= 128) return;
+    std::lock_guard<std::mutex> lock(g_hidden_names_mu);
     for (auto& slot : g_hidden_names) {
         size_t cur = slot.len.load(std::memory_order_acquire);
         if (cur != 0) {
             if (eq_ci_w(slot.name, cur, base, blen)) return;
             continue;
         }
-        size_t expected = 0;
         std::memcpy(slot.name, base, blen * sizeof(wchar_t));
         slot.name[blen] = L'\0';
-        if (slot.len.compare_exchange_strong(expected, blen, std::memory_order_acq_rel, std::memory_order_acquire)) {
-            return;
-        }
+        slot.len.store(blen, std::memory_order_release);
+        return;
     }
 }
 

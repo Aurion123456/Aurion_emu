@@ -1658,41 +1658,50 @@ void spoof_guid_a(uint8_t* buf, size_t cap) {
     buf[n] = 0;
 }
 LSTATUS WINAPI reg_query_a(HKEY key, LPCSTR sub, LPCSTR name, LPDWORD type, LPBYTE data, LPDWORD size) {
-    if (config::stealth() && name && hwid::is_guid_key_a(name) && data && size) {
-        DWORD cap = *size;
-        if (cap >= 37) {
-            uint8_t tmp[40]{};
-            spoof_guid_a(tmp, sizeof(tmp));
-            size_t n = 0;
-            while (n < sizeof(tmp) && tmp[n] != '\0') ++n;
-            if (n + 1 <= cap) {
-                std::memcpy(data, tmp, n + 1);
-                *size = static_cast<DWORD>(n + 1);
-                return ERROR_SUCCESS;
-            }
+    if (config::stealth() && name && hwid::is_guid_key_a(name) && size) {
+        constexpr DWORD need = 37;
+        if (type) *type = REG_SZ;
+        if (!data) {
+            *size = need;
+            return ERROR_SUCCESS;
         }
+        const DWORD cap = *size;
+        *size = need;
+        if (cap < need) return ERROR_MORE_DATA;
+        uint8_t tmp[40]{};
+        spoof_guid_a(tmp, sizeof(tmp));
+        size_t n = 0;
+        while (n < sizeof(tmp) && tmp[n] != '\0') ++n;
+        std::memcpy(data, tmp, n + 1);
+        *size = static_cast<DWORD>(n + 1);
+        return ERROR_SUCCESS;
     }
     auto fn = reinterpret_cast<RegQueryFnA>(g_reg_query_a.load(std::memory_order_acquire));
     return fn ? fn(key, sub, name, type, data, size) : ERROR_FILE_NOT_FOUND;
 }
 
 LSTATUS WINAPI reg_query_w(HKEY key, LPCWSTR sub, LPCWSTR name, LPDWORD type, LPBYTE data, LPDWORD size) {
-    if (config::stealth() && name && hwid::is_guid_key_w(name) && data && size) {
-        DWORD cap = *size;
-        if (cap >= 37 * sizeof(wchar_t)) {
-            uint8_t tmp[40]{};
-            spoof_guid_a(tmp, sizeof(tmp));
-            size_t n = 0;
-            while (n < sizeof(tmp) && tmp[n] != '\0') ++n;
-            if ((n + 1) * sizeof(wchar_t) <= cap) {
-                auto* out = reinterpret_cast<wchar_t*>(data);
-                for (size_t i = 0; i <= n; ++i) {
-                    out[i] = static_cast<wchar_t>(tmp[i]);
-                }
-                *size = static_cast<DWORD>((n + 1) * sizeof(wchar_t));
-                return ERROR_SUCCESS;
-            }
+    if (config::stealth() && name && hwid::is_guid_key_w(name) && size) {
+        constexpr DWORD need_chars = 37;
+        constexpr DWORD need_bytes = need_chars * sizeof(wchar_t);
+        if (type) *type = REG_SZ;
+        if (!data) {
+            *size = need_bytes;
+            return ERROR_SUCCESS;
         }
+        const DWORD cap = *size;
+        *size = need_bytes;
+        if (cap < need_bytes) return ERROR_MORE_DATA;
+        uint8_t tmp[40]{};
+        spoof_guid_a(tmp, sizeof(tmp));
+        size_t n = 0;
+        while (n < sizeof(tmp) && tmp[n] != '\0') ++n;
+        auto* out = reinterpret_cast<wchar_t*>(data);
+        for (size_t i = 0; i <= n; ++i) {
+            out[i] = static_cast<wchar_t>(tmp[i]);
+        }
+        *size = static_cast<DWORD>((n + 1) * sizeof(wchar_t));
+        return ERROR_SUCCESS;
     }
     auto fn = reinterpret_cast<RegQueryFnW>(g_reg_query_w.load(std::memory_order_acquire));
     return fn ? fn(key, sub, name, type, data, size) : ERROR_FILE_NOT_FOUND;
