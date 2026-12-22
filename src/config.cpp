@@ -56,21 +56,21 @@ constexpr wchar_t REG_PATH[] = L"Software\\Emu4080";
 // the module sees. Effect says whether a change reaches the live client or waits
 // for the next attach; anything applied during init (hwid, tls, stealth, module
 // load) cannot be undone from a running script.
-constexpr orion::emu_api::FlagInfo FLAGS[] = {
-    {"debug_log", BIT_DEBUG, orion::emu_api::Effect::Live, "boot.log traces and detlog JSONL (memory-only in stealth)"},
-    {"debug_console", BIT_DEBUG_CONSOLE, orion::emu_api::Effect::Live, "status console window"},
-    {"status_file", BIT_STATUS_FILE, orion::emu_api::Effect::Live, "emu_status.txt snapshots (off in stealth)"},
-    {"rotate_hwid", BIT_ROTATE, orion::emu_api::Effect::NextAttach, "rotate stored profile seed once per launch"},
-    {"rand_hwid", BIT_RAND_HWID, orion::emu_api::Effect::NextAttach, "spoof hardware identifiers"},
-    {"rand_id", BIT_RAND_ID, orion::emu_api::Effect::NextAttach, "spoof session identifiers"},
-    {"tls_enable", BIT_TLS, orion::emu_api::Effect::NextAttach, "TLS callback"},
-    {"mux_write", BIT_MUX, orion::emu_api::Effect::NextAttach, "multiplex write path"},
-    {"violation_enable", BIT_VIOLATION, orion::emu_api::Effect::NextAttach, "violation monitor"},
-    {"stealth", BIT_STEALTH, orion::emu_api::Effect::NextAttach, "hide from PEB and wipe headers"},
-    {"multi_instance", BIT_MULTI_INSTANCE, orion::emu_api::Effect::NextAttach, "isolate ROBLOX_singleton"},
-    {"iat_clean", BIT_IAT_CLEAN, orion::emu_api::Effect::NextAttach, "keep sensitive IAT slots original"},
-    {"load_module", BIT_LOAD_MODULE, orion::emu_api::Effect::NextAttach, "load Module.dll at boot"},
-    {"win_crash_dialog", BIT_WIN_CRASH_DIALOG, orion::emu_api::Effect::NextAttach, "let Windows show its crash dialog"},
+constexpr aurion::emu_api::FlagInfo FLAGS[] = {
+    {"debug_log", BIT_DEBUG, aurion::emu_api::Effect::Live, "boot.log traces and detlog JSONL (memory-only in stealth)"},
+    {"debug_console", BIT_DEBUG_CONSOLE, aurion::emu_api::Effect::Live, "status console window"},
+    {"status_file", BIT_STATUS_FILE, aurion::emu_api::Effect::Live, "emu_status.txt snapshots (off in stealth)"},
+    {"rotate_hwid", BIT_ROTATE, aurion::emu_api::Effect::NextAttach, "rotate stored profile seed once per launch"},
+    {"rand_hwid", BIT_RAND_HWID, aurion::emu_api::Effect::NextAttach, "spoof hardware identifiers"},
+    {"rand_id", BIT_RAND_ID, aurion::emu_api::Effect::NextAttach, "spoof session identifiers"},
+    {"tls_enable", BIT_TLS, aurion::emu_api::Effect::NextAttach, "TLS callback"},
+    {"mux_write", BIT_MUX, aurion::emu_api::Effect::NextAttach, "multiplex write path"},
+    {"violation_enable", BIT_VIOLATION, aurion::emu_api::Effect::NextAttach, "violation monitor"},
+    {"stealth", BIT_STEALTH, aurion::emu_api::Effect::NextAttach, "hide from PEB and wipe headers"},
+    {"multi_instance", BIT_MULTI_INSTANCE, aurion::emu_api::Effect::NextAttach, "isolate ROBLOX_singleton"},
+    {"iat_clean", BIT_IAT_CLEAN, aurion::emu_api::Effect::NextAttach, "keep sensitive IAT slots original"},
+    {"load_module", BIT_LOAD_MODULE, aurion::emu_api::Effect::NextAttach, "load Module.dll at boot"},
+    {"win_crash_dialog", BIT_WIN_CRASH_DIALOG, aurion::emu_api::Effect::NextAttach, "let Windows show its crash dialog"},
 };
 
 bool w_ieq(const wchar_t* a, size_t len, const wchar_t* b) {
@@ -581,7 +581,7 @@ size_t flag_count() {
     return sizeof(FLAGS) / sizeof(FLAGS[0]);
 }
 
-const orion::emu_api::FlagInfo* flag_table() {
+const aurion::emu_api::FlagInfo* flag_table() {
     return FLAGS;
 }
 

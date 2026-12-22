@@ -34,7 +34,7 @@ Added
   `+0x630`, guard bits 28..30). Snapshots now include `ScriptContext`, both raw
   Luau flag words, combined guard mask, `state_mode`, session GUID, place ID,
   and Heartbeat job diagnostics (job pointer, sequence, interval, last tick).
-  Added the colorized `Orion // Runtime Monitor` console dashboard with live
+  Added the colorized `Aurion // Runtime Monitor` console dashboard with live
   Luau guard indicators, module/status rows, `R` refresh, and `S` save-status
   controls.
 - **Credits**: README now credits Nil (`nildadev`), angek (`angek0870`),

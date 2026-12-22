@@ -68,11 +68,11 @@ bool observe_requested();
 // GetEnvironmentStringsW walk sees nothing from the config path.
 void scrub_env();
 
-// Runtime control surface handed to the module through orion::emu_api. The flag
+// Runtime control surface handed to the module through aurion::emu_api. The flag
 // table is the same one emu.ini parses, so a name accepted here is a name
 // accepted there.
 size_t flag_count();
-const orion::emu_api::FlagInfo* flag_table();
+const aurion::emu_api::FlagInfo* flag_table();
 bool flag_get(uint32_t mask);
 void flag_assign(uint32_t mask, bool value);
 // Accepts a hex seed or a profile name exactly like emu.ini hwid_seed.

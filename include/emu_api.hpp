@@ -11,11 +11,11 @@
 
 #include <cstdint>
 
-namespace orion::emu_api
+namespace aurion::emu_api
 {
 
 inline constexpr uint32_t VERSION = 1;
-inline constexpr const char* ATTACH_EXPORT = "orion_emu_attach";
+inline constexpr const char* ATTACH_EXPORT = "Aurion_emu_attach";
 
 // When a flag actually changes behaviour.
 enum class Effect : int32_t
@@ -70,4 +70,4 @@ struct Api
 
 using AttachFn = void (*)(const Api*);
 
-} // namespace orion::emu_api
+} // namespace aurion::emu_api

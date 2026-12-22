@@ -15,8 +15,8 @@ namespace {
 // the value immediately; every other live flag is read where it is used.
 constexpr const char* K_CONSOLE_FLAG = "debug_console";
 
-const orion::emu_api::FlagInfo* find_flag(const char* name) {
-    const orion::emu_api::FlagInfo* table = config::flag_table();
+const aurion::emu_api::FlagInfo* find_flag(const char* name) {
+    const aurion::emu_api::FlagInfo* table = config::flag_table();
     const size_t count = config::flag_count();
     for (size_t i = 0; i < count; ++i) {
         if (table[i].name && std::strcmp(table[i].name, name) == 0) return &table[i];
@@ -25,24 +25,24 @@ const orion::emu_api::FlagInfo* find_flag(const char* name) {
 }
 
 int api_flag_get(const char* name) {
-    if (!name) return orion::emu_api::FLAG_UNKNOWN;
-    const orion::emu_api::FlagInfo* flag = find_flag(name);
-    if (!flag) return orion::emu_api::FLAG_UNKNOWN;
+    if (!name) return aurion::emu_api::FLAG_UNKNOWN;
+    const aurion::emu_api::FlagInfo* flag = find_flag(name);
+    if (!flag) return aurion::emu_api::FLAG_UNKNOWN;
     return config::flag_get(flag->mask) ? 1 : 0;
 }
 
 int api_flag_set(const char* name, int value) {
-    if (!name) return orion::emu_api::FLAG_UNKNOWN;
-    const orion::emu_api::FlagInfo* flag = find_flag(name);
-    if (!flag) return orion::emu_api::FLAG_UNKNOWN;
+    if (!name) return aurion::emu_api::FLAG_UNKNOWN;
+    const aurion::emu_api::FlagInfo* flag = find_flag(name);
+    if (!flag) return aurion::emu_api::FLAG_UNKNOWN;
 
     const bool on = value != 0;
     config::flag_assign(flag->mask, on);
     if (std::strcmp(flag->name, K_CONSOLE_FLAG) == 0) {
         detlog::console_request(on ? 1 : 0);
     }
-    return flag->effect == orion::emu_api::Effect::NextAttach ? orion::emu_api::FLAG_NEXT_ATTACH
-                                                             : orion::emu_api::FLAG_LIVE;
+    return flag->effect == aurion::emu_api::Effect::NextAttach ? aurion::emu_api::FLAG_NEXT_ATTACH
+                                                             : aurion::emu_api::FLAG_LIVE;
 }
 
 uint32_t api_seed() {
@@ -66,9 +66,9 @@ const char* api_module_status() {
     return detlog::module_status();
 }
 
-orion::emu_api::Api build_api() {
-    orion::emu_api::Api table{};
-    table.version = orion::emu_api::VERSION;
+aurion::emu_api::Api build_api() {
+    aurion::emu_api::Api table{};
+    table.version = aurion::emu_api::VERSION;
     table.flag_count = static_cast<uint32_t>(config::flag_count());
     table.flags = config::flag_table();
     table.flag_get = api_flag_get;
@@ -84,15 +84,15 @@ orion::emu_api::Api build_api() {
 
 } // namespace
 
-const orion::emu_api::Api* api() {
-    static const orion::emu_api::Api kApi = build_api();
+const aurion::emu_api::Api* api() {
+    static const aurion::emu_api::Api kApi = build_api();
     return &kApi;
 }
 
 bool attach(void* module) {
     if (!module) return false;
     HMODULE handle = static_cast<HMODULE>(module);
-    auto fn = reinterpret_cast<orion::emu_api::AttachFn>(GetProcAddress(handle, orion::emu_api::ATTACH_EXPORT));
+    auto fn = reinterpret_cast<aurion::emu_api::AttachFn>(GetProcAddress(handle, aurion::emu_api::ATTACH_EXPORT));
     if (!fn) return false;
     fn(api());
     return true;
