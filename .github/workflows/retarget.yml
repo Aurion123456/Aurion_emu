@@ -1,0 +1,149 @@
+name: Retarget & Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      decrypted_exe_url:
+        description: "Direct URL to RobloxPlayerBeta_decrypted.exe"
+        required: true
+        type: string
+      payload_bin_url:
+        description: "Direct URL to clean payload.bin (optional, recommended)"
+        required: false
+        default: ""
+        type: string
+      live_exe_url:
+        description: "Direct URL to live/target RobloxPlayerBeta.exe (optional)"
+        required: false
+        default: ""
+        type: string
+      upload_version:
+        description: "Optional version-xxxx hash (e.g. for future build CDN download if live_exe_url is empty)"
+        required: false
+        default: ""
+        type: string
+      commit_to_main:
+        description: "Commit updated profile + payload.zst to main (triggers Release)"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  retarget:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip zstandard
+
+      - name: Download Inputs
+        id: dl
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "retarget_inputs"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+
+          $decPath = Join-Path $work "RobloxPlayerBeta_decrypted.exe"
+          Write-Host "Downloading decrypted exe..."
+          Invoke-WebRequest -Uri "${{ inputs.decrypted_exe_url }}" -OutFile $decPath
+
+          $binPath = ""
+          if (-not [string]::IsNullOrWhiteSpace("${{ inputs.payload_bin_url }}")) {
+            $binPath = Join-Path $work "payload.bin"
+            Write-Host "Downloading payload.bin..."
+            Invoke-WebRequest -Uri "${{ inputs.payload_bin_url }}" -OutFile $binPath
+          }
+
+          $livePath = Join-Path $work "RobloxPlayerBeta_live.exe"
+          if (-not [string]::IsNullOrWhiteSpace("${{ inputs.live_exe_url }}")) {
+            Write-Host "Downloading live exe..."
+            Invoke-WebRequest -Uri "${{ inputs.live_exe_url }}" -OutFile $livePath
+          } else {
+            $uploadVer = "${{ inputs.upload_version }}".Trim()
+            if ([string]::IsNullOrWhiteSpace($uploadVer)) {
+              Write-Host "Fetching latest live version hash from Roblox..."
+              $meta = Invoke-RestMethod -Uri "https://clientsettings.roblox.com/v2/client-version/WindowsPlayer"
+              $uploadVer = $meta.clientVersionUpload
+            }
+            Write-Host "Downloading $uploadVer-RobloxApp.zip from Roblox CDN..."
+            $zipPath = Join-Path $work "RobloxApp.zip"
+            $extractDir = Join-Path $work "live_app"
+            Invoke-WebRequest -Uri "https://setup.rbxcdn.com/$uploadVer-RobloxApp.zip" -OutFile $zipPath
+            Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+            $found = Get-ChildItem $extractDir -Recurse -Filter "RobloxPlayerBeta.exe" | Select-Object -First 1
+            if (-not $found) { throw "RobloxPlayerBeta.exe not found inside $uploadVer-RobloxApp.zip" }
+            $livePath = $found.FullName
+          }
+
+          "dec=$decPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "bin=$binPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "live=$livePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run retarget.ps1 (Retarget + Build + Test + Validate)
+        shell: pwsh
+        run: |
+          $args = @(
+            "-ExecutionPolicy", "Bypass",
+            "-File", "retarget.ps1",
+            "-Exe", "${{ steps.dl.outputs.dec }}",
+            "-Live", "${{ steps.dl.outputs.live }}"
+          )
+          if (-not [string]::IsNullOrWhiteSpace("${{ steps.dl.outputs.bin }}")) {
+            $args += @("-Payload", "${{ steps.dl.outputs.bin }}")
+          }
+          powershell @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Read Updated Build Version
+        id: ver
+        shell: pwsh
+        run: |
+          $hpp = Get-Content include\profile.hpp -Raw
+          if ($hpp -match 'CLIENT_BUILD\s*=\s*"([^"]+)"') { $build = $Matches[1] } else { throw "CLIENT_BUILD not found" }
+          "build=$build" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Upload Retargeted DLL Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RobloxPlayerBeta-${{ steps.ver.outputs.build }}
+          path: |
+            build/RobloxPlayerBeta.dll
+            emu.ini
+
+      - name: Commit Updated Profile & Payload to main
+        if: inputs.commit_to_main
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add assets/payload.zst include/profile.hpp src/profile.cpp res/version.rc
+          if git diff --cached --quiet; then
+            echo "No profile/payload changes to commit."
+            exit 0
+          fi
+          git commit -m "Retarget emulator to Roblox ${{ steps.ver.outputs.build }}"
+          git push origin HEAD:main
+
+      - name: Close Matching Update Issue
+        if: inputs.commit_to_main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_VER: ${{ steps.ver.outputs.build }}
+        shell: bash
+        run: |
+          NUMS=$(gh issue list --state open --search "\"${BUILD_VER}\" in:title" --json number --jq '.[].number')
+          for n in $NUMS; do
+            gh issue close "$n" --comment "Retargeted and committed to \`main\` for build \`${BUILD_VER}\`."
+          done

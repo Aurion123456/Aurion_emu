@@ -1,0 +1,68 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip zstandard
+
+      - name: Read Roblox Version from profile.hpp
+        id: ver
+        shell: pwsh
+        run: |
+          $hpp = Get-Content include\profile.hpp -Raw
+          if ($hpp -match 'CLIENT_BUILD\s*=\s*"([^"]+)"') { $build = $Matches[1] } else { throw "CLIENT_BUILD not found" }
+          if ($hpp -match 'CLIENT_VERSION\s*=\s*"([^"]+)"') { $ver = $Matches[1] } else { throw "CLIENT_VERSION not found" }
+          "tag=v$build" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "build=$build" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Detected Roblox build=$build version=$ver"
+
+      - name: Build & Run C++ Unit Tests
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File build.ps1 -Test
+
+      - name: Validate Artifacts
+        run: python tools/validate.py
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RobloxPlayerBeta-${{ steps.ver.outputs.build }}
+          path: |
+            build/RobloxPlayerBeta.dll
+            emu.ini
+
+      - name: Create GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: Roblox ${{ steps.ver.outputs.build }} (version-${{ steps.ver.outputs.version }})
+          body: |
+            - **Client Build:** `${{ steps.ver.outputs.build }}`
+            - **Client Version:** `version-${{ steps.ver.outputs.version }}`
+          files: |
+            build/RobloxPlayerBeta.dll
+            emu.ini
+          make_latest: true
